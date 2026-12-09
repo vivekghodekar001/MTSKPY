@@ -1496,6 +1496,25 @@ public sealed class InspectionStore : IDisposable
         }
     }
 
+    /// <summary>C: remove the hash rows for one role so only the current
+    /// attempt's photo is recorded on resubmit of a returned record.</summary>
+    public int DeletePhotoHashes(string consumerNumber, string role)
+    {
+        dbLock.Wait();
+        try
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "DELETE FROM photo_hashes WHERE consumer_number=@cn AND role=@r;";
+            cmd.Parameters.AddWithValue("@cn", consumerNumber);
+            cmd.Parameters.AddWithValue("@r", role);
+            return cmd.ExecuteNonQuery();
+        }
+        finally
+        {
+            dbLock.Release();
+        }
+    }
+
     public void Dispose()
     {
         if (!disposed)

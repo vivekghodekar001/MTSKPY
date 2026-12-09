@@ -43,8 +43,8 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
 {
     readonly InspectionWorkflow workflow;
 
-    readonly InspectionRecord record;
-    readonly string recordVendorCode;
+    InspectionRecord record;
+    string recordVendorCode;
     readonly string consumerNumber;
     // One key for every book read and write; an empty record code uses the
     // record number as the book key only. The submitted vendor stays the
@@ -178,6 +178,8 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
 
     TextBlock? riskHeader;
     Border? riskBand;
+    TextBlock? headerLine1;
+    TextBlock? headerLine2;
     ScrollViewer? bodyScroll;
     readonly Mskpy.Infrastructure.VendorPeople vendorPeople = null!;
     TextBlock? installerNote;
@@ -302,27 +304,29 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var headerLeft = new StackPanel { Margin = new Thickness(0) };
         var line1 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
-        line1.Children.Add(new TextBlock
+        headerLine1 = new TextBlock
         {
             Text = $"Name: {FieldValue("consumer_name")}   |   Application No: {FieldValue("consumer_number")}   |   Address: {FieldValue("address").Trim()}",
             FontSize = 12,
             Foreground = (Brush)System.Windows.Application.Current.FindResource("Text"),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        line1.Children.Add(headerLine1);
         headerLeft.Children.Add(line1);
 
         var line2 = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 0) };
         var instDate = FieldValue("inst_date");
         var instDateText = string.IsNullOrEmpty(instDate) ? "Not provided" : FormatInstDate(instDate);
-        line2.Children.Add(new TextBlock
+        headerLine2 = new TextBlock
         {
             Text = $"Inst Date: {instDateText}   |   Inst Latitude: {FieldValue("latitude")}   |   Inst Longitude: {FieldValue("longitude")}",
             FontSize = 11,
             Foreground = (Brush)System.Windows.Application.Current.FindResource("Text"),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        line2.Children.Add(headerLine2);
         headerLeft.Children.Add(line2);
 
         riskHeader = new TextBlock
@@ -702,6 +706,9 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
         var verifyBtn = new Button { Content = "Verify (re-read)", Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(12, 6, 12, 6), FontSize = 12 };
         verifyBtn.Click += async (_, _) => await Verify();
         buttons.Children.Add(verifyBtn);
+        var reloadBtn = new Button { Content = "Reload latest", Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(12, 6, 12, 6), FontSize = 12 };
+        reloadBtn.Click += async (_, _) => await ReloadLatest();
+        buttons.Children.Add(reloadBtn);
         var closeBtn = new Button { Content = "Close", Padding = new Thickness(12, 6, 12, 6), FontSize = 12, Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x36, 0x46)), Foreground = (Brush)System.Windows.Application.Current.FindResource("Text") };
         closeBtn.Click += (_, _) => Close();
         buttons.Children.Add(closeBtn);
@@ -2146,25 +2153,32 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
     async Task Submit()
     {
         if (submitBusy) return;
-        if (store?.GetByConsumerNumber(consumerNumber)?.Status == RecordStatus.Accepted)
+        var stored = store?.GetByConsumerNumber(consumerNumber);
+        // B: a genuine Accepted record stays blocked. A Returned record can be
+        // fixed and resubmitted, so only Accepted short-circuits here.
+        if (stored?.Status == RecordStatus.Accepted)
         {
             bodyBox.Text = "already submitted — resubmitting may be refused";
             SetStatus("already submitted — resubmitting may be refused");
             return;
         }
         // M5: immediately before sending, re-fetch the detail. If the record
-        // changed on the server, do not send last week's version.
+        // changed on the server, reload the form from the fresh version instead
+        // of blocking the officer.
         try
         {
             var fresh = await workflow.DetailAsync(consumerNumber, cpfNo, CancellationToken.None);
-            if (fresh.Ok && fresh.Record != null)
+            if (fresh.Ok && fresh.Record != null && RecordChangeDetector.Changed(record, fresh.Record))
             {
-                if (RecordChangeDetector.Changed(record, fresh.Record))
-                {
-                    MessageBox.Show(this, "This record changed on the server since you opened it. The form will reload with the latest version.",
-                        "Stale record", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
+                var changed = ChangedKeys(record, fresh.Record);
+                if (!AskReloadDialog(changed)) return;   // Cancel leaves the window exactly as it was
+                if (!await ReloadFromServer()) return;   // reload failed; leave the form as-is
+                // Reload succeeded: re-arm submit and log what changed.
+                riskLoaded = false;
+                UpdateRisk();
+                UpdateSubmitEnabled();
+                AppendLog($"reload: re-fetched {consumerNumber}; changed fields: {string.Join(", ", changed)}");
+                return;   // do not auto-submit; the officer clicks Submit again
             }
         }
         catch { /* a failed re-fetch must not block a legitimate submit */ }
@@ -2378,10 +2392,14 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
 
             if (outcome.Ok)
             {
-                // W1: insert photo hash rows only after a successful 2xx upload.
+                // C: reconcile photo hashes per attempt - only the current
+                // photo per role is recorded on a resubmit of a returned record.
                 var sentAt = DateTime.UtcNow.ToString("o");
                 foreach (var (suffix, hash) in photoHashChecks)
+                {
+                    store?.DeletePhotoHashes(consumerNumber, suffix);
                     store?.InsertPhotoHash(hash, consumerNumber, suffix, sentAt);
+                }
                 store?.SetStatus(consumerNumber, RecordStatus.Accepted, outcome.Body,
                     outcome.SubmissionLat, outcome.SubmissionLong, outcome.LocationSource);
                 onSubmitComplete?.Invoke(record, outcome);
@@ -2418,6 +2436,120 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
             harvester?.Resume();
             submitBusy = false;
         }
+    }
+
+    /// <summary>A: diff the raw JSON keys between the opened record and the fresh
+    /// server record, so the dialog can name what changed instead of just saying
+    /// "changed".</summary>
+    static IReadOnlyList<string> ChangedKeys(InspectionRecord original, InspectionRecord fresh)
+    {
+        var changed = new List<string>();
+        foreach (var kv in fresh.Raw)
+        {
+            if (!original.Raw.TryGetValue(kv.Key, out var ov) || !JsonEqual(ov, kv.Value))
+                changed.Add(kv.Key);
+        }
+        foreach (var kv in original.Raw)
+        {
+            if (!fresh.Raw.ContainsKey(kv.Key)) changed.Add(kv.Key);
+        }
+        return changed;
+    }
+
+    static bool JsonEqual(JsonElement a, JsonElement b) =>
+        a.ValueKind == b.ValueKind && string.Equals(a.GetRawText(), b.GetRawText(), StringComparison.Ordinal);
+
+    /// <summary>A: the stale-record dialog. Cancel leaves the window exactly as
+    /// it was; "Reload and keep my photos" returns true and the caller reloads.</summary>
+    bool AskReloadDialog(IReadOnlyList<string> changedKeys)
+    {
+        var dialog = new Window
+        {
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Title = "Stale record",
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+        };
+        var root = new StackPanel { Margin = new Thickness(16) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "This record changed on the server since you opened it. Reload to load the latest version; your attached photos and signatures are kept.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+            FontSize = 13,
+        });
+        if (changedKeys.Count > 0)
+        {
+            root.Children.Add(new TextBlock { Text = "Changed fields:", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6), FontSize = 12 });
+            var list = new ListBox { Height = Math.Min(160, 22 * changedKeys.Count + 10), Margin = new Thickness(0, 0, 0, 12) };
+            foreach (var k in changedKeys) list.Items.Add(k);
+            root.Children.Add(list);
+        }
+        var btns = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var reload = new Button { Content = "Reload and keep my photos", IsDefault = true, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 5, 10, 5) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(10, 5, 10, 5) };
+        reload.Click += (_, _) => dialog.DialogResult = true;
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        btns.Children.Add(reload);
+        btns.Children.Add(cancel);
+        root.Children.Add(btns);
+        dialog.Content = root;
+        return dialog.ShowDialog() == true;
+    }
+
+    /// <summary>A: re-fetch the detail and rebuild the form from the fresh record,
+    /// preserving the officer's working state (photos, signatures, check answers,
+    /// installer pair, manual location). Returns true on success.</summary>
+    internal async Task<bool> ReloadFromServer()
+    {
+        var fresh = await workflow.DetailAsync(consumerNumber, cpfNo, CancellationToken.None);
+        if (!fresh.Ok || fresh.Record == null) return false;
+        ApplyFreshRecord(fresh.Record);
+        return true;
+    }
+
+    void ApplyFreshRecord(InspectionRecord fresh)
+    {
+        record = fresh;
+        recordVendorCode = fresh.VendorCode ?? "";
+        // Rebuild the header card from the fresh record; officer inputs are
+        // intentionally not touched (photos, signatures, checks, installer,
+        // manual location are preserved by the caller).
+        if (headerLine1 != null)
+            headerLine1.Text = $"Name: {FieldValue("consumer_name")}   |   Application No: {FieldValue("consumer_number")}   |   Address: {FieldValue("address").Trim()}";
+        if (headerLine2 != null)
+        {
+            var instDate = FieldValue("inst_date");
+            var instDateText = string.IsNullOrEmpty(instDate) ? "Not provided" : FormatInstDate(instDate);
+            headerLine2.Text = $"Inst Date: {instDateText}   |   Inst Latitude: {FieldValue("latitude")}   |   Inst Longitude: {FieldValue("longitude")}";
+        }
+        // Force the risk block to re-read the store status (e.g. Returned) so
+        // submit re-arms correctly after a reload.
+        riskLoaded = false;
+        UpdateRisk();
+    }
+
+    void AppendLog(string message)
+    {
+        bodyBox.Text += $"{DateTime.Now:HH:mm:ss} {message}{Environment.NewLine}";
+        if (bodyScroll != null) bodyScroll.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>D: reload the latest record on demand, next to Verify.</summary>
+    async Task ReloadLatest()
+    {
+        if (submitBusy) return;
+        if (photos.Count > 0)
+        {
+            var result = MessageBox.Show(this,
+                "Reloading keeps your attached photos and signatures but resets the form to the server's current version. Continue?",
+                "Reload latest", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (result != MessageBoxResult.Yes) return;
+        }
+        if (!await ReloadFromServer()) return;
+        UpdateSubmitEnabled();
+        AppendLog($"reload-latest: re-fetched {consumerNumber}");
     }
 
     static string ServerMessageForDisplay(SubmitOutcome outcome)

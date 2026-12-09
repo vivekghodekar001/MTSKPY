@@ -2,6 +2,8 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Ink;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Mskpy.Windows;
@@ -123,6 +125,7 @@ internal static class Program
         var selectedPhoto = new WpfJsrInteractions(() => null).RestorePhotoAsync(new PhotoReference(jpegPath, new FileInfo(jpegPath).Length, hash), CancellationToken.None).GetAwaiter().GetResult();
         Assert(selectedPhoto.Preview is BitmapImage preview && preview.IsFrozen && selectedPhoto.Reference.Sha256 == hash, "JSR restores a genuine JPEG into a frozen thumbnail with a verified file hash");
         SignatureTimerRegression(args[0]);
+        StaleReloadRegression(args[0]);
         // C6: the saved sign-in - encrypted for the Windows user, and gone
         // when the officer signs out.
         var credDir = Path.Combine(Path.GetTempPath(), "mskpy-cred-" + Guid.NewGuid().ToString("N"));
@@ -532,6 +535,119 @@ internal static class Program
         var statusText = string.Join(" | ", Descendants(root).OfType<TextBlock>().Select(t => t.Text));
         Assert(!statusText.Contains("Signature check failed", StringComparison.Ordinal),
             "the debounced signature check runs the real comparison, not an error path");
+    }
+
+    /// <summary>FIX-STALE: a stale record can be reloaded from the server keeping
+    /// the officer's working state (photos, signatures, check answers, installer
+    /// pair, manual location) and re-arming submit; a cancelled reload leaves
+    /// state untouched. An Accepted record still blocks submit; a Returned record
+    /// allows it.</summary>
+    static void StaleReloadRegression(string outputDir)
+    {
+        const System.Reflection.BindingFlags Private =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        object Field(InspectionWindow w, string name) =>
+            typeof(InspectionWindow).GetField(name, Private)!.GetValue(w)!;
+
+        static Mskpy.Domain.InspectionRecord MakeRecord(string name, IReadOnlyDictionary<string, JsonElement> raw) =>
+            new(
+                ConsumerNumber: "MT4420200801626", CpfNo: "0000000000", VendorCode: "100038029",
+                ConsumerName: name, Latitude: "19.525251", Longitude: "74.119873",
+                InstallDate: "2026-08-01", SurveyStartTime: null, SurveyEndTime: null,
+                SurveyDurationMinutes: null, Address: "Synthetic address", Raw: raw);
+
+        var raw = new Dictionary<string, JsonElement>();
+        using (var doc = JsonDocument.Parse("""
+            {"consumer_number":"MT4420200801626","consumer_name":"Synthetic","inst_date":"2026-08-01","latitude":"19.525251","longitude":"74.119873","address":"Synthetic address","vendor_code":"100038029"}
+            """))
+            foreach (var p in doc.RootElement.EnumerateObject()) raw[p.Name] = p.Value.Clone();
+        var record = MakeRecord("Synthetic", raw);
+
+        var owner = new Window();
+        var workflow = new Mskpy.Infrastructure.InspectionWorkflow(
+            new Mskpy.Infrastructure.InspectionGateway(
+                new Mskpy.Infrastructure.MskpyInspectionTransport("synthetic-login"),
+                new Mskpy.Infrastructure.InspectionIndex()),
+            new Mskpy.Infrastructure.InspectionMultipartBuilder(),
+            new Mskpy.Infrastructure.LocationProvider());
+        var inspection = new InspectionWindow(record, record.ConsumerNumber, record.CpfNo, "synthetic-login", workflow, owner);
+        var root = (FrameworkElement)inspection.Content;
+        root.Measure(new Size(1000, 820)); root.Arrange(new Rect(0, 0, 1000, 820)); root.UpdateLayout();
+
+        // Attach the officer's working state: 3 photos, 2 signatures, a check
+        // answer, the installer pair and the manual location.
+        var photos = (Dictionary<string, string>)Field(inspection, "photos");
+        var photoSources = (Dictionary<string, string>)Field(inspection, "photoSources");
+        var photoHashes = (Dictionary<string, string>)Field(inspection, "photoHashes");
+        foreach (var slot in new[] { "setupPhotoWithBen", "manualHandOverPhoto", "waterFlowPhoto" })
+        {
+            photos[slot] = $@"C:\temp\fp3-reload-{slot}.jpg";
+            photoSources[slot] = $@"C:\temp\fp3-source-{slot}.jpg";
+            photoHashes[slot] = "hash-" + slot;
+        }
+        var points = new StylusPointCollection(new StylusPoint[] { new StylusPoint(12, 12) });
+        var attributes = new DrawingAttributes { Width = 2.5, Height = 2.5, Color = Colors.Black };
+        ((InkCanvas)Field(inspection, "beneficiary")).Strokes.Add(new Stroke(points, attributes));
+        ((InkCanvas)Field(inspection, "representative")).Strokes.Add(new Stroke(points, attributes));
+        var checkAnswers = (Dictionary<string, (RadioButton yes, RadioButton no, TextBox remark)>)Field(inspection, "checkAnswers");
+        checkAnswers.First().Value.no.IsChecked = true;
+        checkAnswers.First().Value.remark.Text = "reloaded remark";
+        inspection.VendorPersonName = "Reload Installer";
+        inspection.VendorPersonMobile = "9000000099";
+        ((TextBox)Field(inspection, "manualLat")).Text = "19.5";
+        ((TextBox)Field(inspection, "manualLong")).Text = "74.1";
+
+        // A: reload from a fresh server record that changed consumer_name.
+        var freshRaw = new Dictionary<string, JsonElement>(raw);
+        using (var fd = JsonDocument.Parse("\"Changed Name\"")) freshRaw["consumer_name"] = fd.RootElement.Clone();
+        var freshRecord = MakeRecord("Changed Name", freshRaw);
+        typeof(InspectionWindow).GetMethod("ApplyFreshRecord", Private)!.Invoke(inspection, new object[] { freshRecord });
+
+        Assert(((Dictionary<string, string>)Field(inspection, "photos")).Count == 3, "photos preserved after reload");
+        Assert(((Dictionary<string, string>)Field(inspection, "photoSources")).Count == 3, "photo sources preserved after reload");
+        Assert(((Dictionary<string, string>)Field(inspection, "photoHashes")).Count == 3, "photo hashes preserved after reload");
+        Assert(((InkCanvas)Field(inspection, "beneficiary")).Strokes.Count > 0, "beneficiary signature preserved after reload");
+        Assert(((InkCanvas)Field(inspection, "representative")).Strokes.Count > 0, "representative signature preserved after reload");
+        Assert(checkAnswers.First().Value.remark.Text == "reloaded remark", "check answer preserved after reload");
+        Assert(inspection.VendorPersonName == "Reload Installer", "installer name preserved after reload");
+        Assert(inspection.VendorPersonMobile == "9000000099", "installer mobile preserved after reload");
+        Assert(((TextBox)Field(inspection, "manualLat")).Text == "19.5", "manual latitude preserved after reload");
+        var curRecord = (Mskpy.Domain.InspectionRecord)Field(inspection, "record");
+        Assert(curRecord.Raw.TryGetValue("consumer_name", out var cn) && cn.GetString() == "Changed Name", "record refreshed to the server's version");
+        var headerLine1 = (TextBlock)Field(inspection, "headerLine1");
+        Assert(headerLine1.Text.Contains("Changed Name"), "header shows the refreshed consumer name");
+        var submitBtn = (Button)Field(inspection, "submitBtn");
+        Assert(submitBtn.IsEnabled, "submit is re-armed after reload");
+
+        // B: an Accepted record keeps submit blocked; a Returned record allows it.
+        foreach (var (status, shouldEnable) in new[] { (Mskpy.Infrastructure.RecordStatus.Accepted, false), (Mskpy.Infrastructure.RecordStatus.Returned, true) })
+        {
+            var db = Path.Combine(Path.GetTempPath(), $"acc-{Guid.NewGuid():N}.db");
+            using (var accStore = new Mskpy.Infrastructure.InspectionStore(db))
+            {
+                accStore.Upsert(new Mskpy.Infrastructure.StoredInspectionRecord(
+                    ConsumerNumber: "CN-ACC", CpfNo: "CPF-ACC", VendorCode: "VC", ConsumerName: "N",
+                    Latitude: null, Longitude: null, InstallDate: null, ReasonToRevert: null,
+                    SurveyDurationMinutes: null, IsFirstTime: true, Status: status,
+                    LastServerMessage: null, LastServerMessageAt: null, OriginalJson: "{}",
+                    SubmittedDataPath: null, PhotoPaths: null, SignPaths: null));
+                var accRecord = new Mskpy.Domain.InspectionRecord(
+                    ConsumerNumber: "CN-ACC", CpfNo: "CPF-ACC", VendorCode: "VC", ConsumerName: "N",
+                    Latitude: null, Longitude: null, InstallDate: null, SurveyStartTime: null,
+                    SurveyEndTime: null, SurveyDurationMinutes: null, Address: null,
+                    Raw: new Dictionary<string, JsonElement>());
+                var accWin = new InspectionWindow(accRecord, "CN-ACC", "CPF-ACC", "synthetic-login",
+                    workflow, owner, store: accStore);
+                ((TextBox)Field(accWin, "manualLat")).Text = "19.5";
+                ((TextBox)Field(accWin, "manualLong")).Text = "74.1";
+                typeof(InspectionWindow).GetMethod("UpdateRisk", Private)!.Invoke(accWin, null);
+                var accSubmit = (Button)Field(accWin, "submitBtn");
+                Assert(accSubmit.IsEnabled == shouldEnable, $"a {(status == Mskpy.Infrastructure.RecordStatus.Accepted ? "accepted" : "returned")} record {(shouldEnable ? "allows" : "blocks")} submit");
+                var accRiskAccepted = (bool)typeof(InspectionWindow).GetField("riskAccepted", Private)!.GetValue(accWin)!;
+                Assert(accRiskAccepted == !shouldEnable, $"riskAccepted matches the {(status == Mskpy.Infrastructure.RecordStatus.Accepted ? "accepted" : "returned")} status");
+            }
+            try { Directory.Delete(db, true); } catch { }
+        }
     }
     static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
