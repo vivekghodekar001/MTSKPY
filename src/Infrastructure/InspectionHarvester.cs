@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Mskpy.Domain;
 
 namespace Mskpy.Infrastructure;
@@ -19,7 +19,7 @@ public sealed class InspectionHarvester : IDisposable
     private readonly string inspectionHost;
     private System.Threading.Timer? timer;
     private readonly object pauseLock = new();
-    private bool paused;
+    private int pauseDepth;
     private int currentCpfIndex;
     private List<string> cpfIds = [];
     private bool disposed;
@@ -242,8 +242,8 @@ public sealed class InspectionHarvester : IDisposable
         try { File.AppendAllText(logPath, $"{DateTime.Now:s} {message}{Environment.NewLine}"); } catch { }
     }
 
-    public void Pause() { lock (pauseLock) { paused = true; } }
-    public void Resume() { lock (pauseLock) { paused = false; } }
+    public void Pause() { lock (pauseLock) { pauseDepth++; } }
+    public void Resume() { lock (pauseLock) { if (pauseDepth > 0) pauseDepth--; } }
 
     private async Task TickAsync()
     {
@@ -251,7 +251,7 @@ public sealed class InspectionHarvester : IDisposable
         // officer resumes it.
         if (gaveUp) return;
         bool pausedNow;
-        lock (pauseLock) { pausedNow = paused; }
+        lock (pauseLock) { pausedNow = pauseDepth > 0; }
         if (pausedNow || cpfIds.Count == 0)
         {
             // A submit is in flight, or there is nothing to walk. If the pass is
@@ -628,7 +628,7 @@ public sealed class InspectionHarvester : IDisposable
     public int RequestErrors { get; private set; }       // other non-2xx responses
     public int StoreErrors { get; private set; }         // exceptions while storing
     public string? LastError { get; private set; }
-    public bool IsPaused { get { lock (pauseLock) return paused; } }
+    public bool IsPaused { get { lock (pauseLock) return pauseDepth > 0; } }
     public TimeSpan RequestInterval => requestInterval;
 
     private static string? TryGetString(JsonElement el, string key) =>

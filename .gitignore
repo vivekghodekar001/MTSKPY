@@ -12,3 +12,4 @@
 /artifacts/publish/Setup.cmd
 /artifacts/publish/README.txt
 /artifacts/publish/seed/
+dotnet-install.ps1
