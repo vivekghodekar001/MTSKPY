@@ -47,6 +47,24 @@ using (var gateway = new ExistingApiGateway(new ApiClient(new Handler((req, _) =
     var expired = false; try { await gateway.GetApplicationsAsync("inspection", CancellationToken.None); } catch (SessionExpiredException) { expired = true; }
     Check(expired && gateway.Profile == null && deniedReads == 1, "HTTP 401 clears session without retry or authorization fallback");
 }
+
+// C: photo-hash reconciliation per attempt - only the current photo per role
+// is recorded after a resubmit of a returned record. The delete is scoped to
+// (consumer_number, role) and the cross-consumer refusal in FindPhotoOwner is
+// left unchanged.
+var hashDb = Path.Combine(Path.GetTempPath(), $"hash-{Guid.NewGuid():N}.db");
+using (var hashStore = new InspectionStore(hashDb))
+{
+    var cn = "MT4420200000001";
+    var other = "MT4420200000002";
+    hashStore.InsertPhotoHash("hash-a", cn, "setupPhotoWithBen", "t1");
+    hashStore.InsertPhotoHash("hash-b", cn, "setupPhotoWithBen", "t2"); // two rows, same role
+    hashStore.DeletePhotoHashes(cn, "setupPhotoWithBen");               // reconcile before re-insert
+    hashStore.InsertPhotoHash("hash-c", cn, "setupPhotoWithBen", "t3"); // one row remains
+    Check(hashStore.FindPhotoOwner("hash-c", "setupPhotoWithBen", other) == cn, "reconciliation keeps latest hash row per role");
+    Check(hashStore.FindPhotoOwner("hash-a", "setupPhotoWithBen", other) == null, "reconciliation removed the first hash row");
+    Check(hashStore.FindPhotoOwner("hash-b", "setupPhotoWithBen", other) == null, "reconciliation removed the second hash row");
+}
 Console.WriteLine($"{passes} HTTP integration checks passed using injected handlers; no production requests.");
 static HttpResponseMessage Reply(HttpStatusCode code, string body) => new(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
