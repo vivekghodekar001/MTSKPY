@@ -1,6 +1,7 @@
 param(
   [string[]]$ConsumerNumber,
   [string]$Csv,
+  [string]$Name,
   [Parameter(Mandatory)][string]$Vendor,
   [string]$Village,[string]$Taluka,[string]$District,
   [string]$VendorCode,[string]$LoadHp='3'
@@ -9,6 +10,13 @@ $ErrorActionPreference='Stop'
 $root=Join-Path $env:LOCALAPPDATA 'RenewableEnergyDesktop'
 $db=Join-Path $root 'inspection-store.db'
 $sqlite=(Get-Command sqlite3.exe).Source
+$rows=@()
+if ($Csv) { $rows=@(Import-Csv $Csv | ForEach-Object { @{ cn=$_.consumer_number; n=$_.name } }) }
+$flat=@()
+foreach ($e in $ConsumerNumber) { foreach ($p in ($e -split '[,\s]+')) { if ($p) { $flat+=$p } } }
+if ($flat.Count -eq 1) { $rows+=@{ cn=$flat[0]; n=$Name } }
+else { foreach ($c in $flat) { $rows+=@{ cn=$c; n='' } } }
+if (-not $rows) { throw 'Pass -ConsumerNumber or -Csv.' }
 Get-Process MSKPY-Windows -EA SilentlyContinue | Stop-Process -Force
 Start-Sleep 2
 $bak=Join-Path $root ("backup-"+(Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -16,10 +24,6 @@ New-Item -ItemType Directory $bak -Force | Out-Null
 Copy-Item "$db*" $bak -Force
 if (-not $VendorCode) { $VendorCode=(& $sqlite $db "SELECT vendor_code FROM inspection_records WHERE json_extract(original_json,'$.vendor_name') LIKE '%$Vendor%' AND vendor_code<>'' LIMIT 1;") }
 if (-not $VendorCode) { throw "No vendor_code for '$Vendor'. Pass -VendorCode." }
-$rows=@()
-if ($Csv) { $rows=Import-Csv $Csv | ForEach-Object { @{ cn=$_.consumer_number; n=$_.name } } }
-foreach ($c in $ConsumerNumber) { $rows+=@{ cn=$c; n='' } }
-if (-not $rows) { throw 'Pass -ConsumerNumber or -Csv.' }
 $cpf=(& $sqlite $db "SELECT cpf_no FROM record_cpfs WHERE cpf_no<>'' LIMIT 1;")
 $now=(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
 foreach ($r in $rows) {
