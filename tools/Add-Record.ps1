@@ -12,18 +12,27 @@ $root=Join-Path $env:LOCALAPPDATA 'RenewableEnergyDesktop'
 $db=Join-Path $root 'inspection-store.db'
 $sqlite=(Get-Command sqlite3.exe).Source
 $rows=@()
-if ($Csv) { $rows=@(Import-Csv $Csv | ForEach-Object { param($row) @{ cn=$row.consumer_number; n=$row.name } }) }
 $flat=@()
 foreach ($e in $ConsumerNumber) { foreach ($p in ($e -split '[,\s]+')) { if ($p) { $flat+=$p } } }
+if ($Csv) {
+$lines=Get-Content $Csv
+for ($i=1; $i -lt $lines.Count; $i++) {
+$parts=$lines[$i] -split ','
+if (-not $parts[0].Trim()) { continue }
+$nm=''
+if ($parts.Count -ge 2) { $nm=$parts[1].Trim() }
+$rows+=@{ cn=$parts[0].Trim(); n=$nm }
+}
+}
 if ($flat.Count -eq 1) { $rows+=@{ cn=$flat[0]; n=$Name } }
 else { foreach ($c in $flat) { $rows+=@{ cn=$c; n='' } } }
-if (-not $rows) { throw 'Pass -ConsumerNumber or -Csv.' }
+if ($rows.Count -eq 0) { throw 'Pass -ConsumerNumber or -Csv.' }
+foreach ($r in $rows) { if (-not $r.cn) { throw 'A row has an empty consumer number.' } }
 if (-not $SeenAs) {
 $hit=(Select-String -Path (Join-Path $root 'login.log') -Pattern 'signed in as (\d{8})' -ErrorAction SilentlyContinue | Select-Object -Last 1)
 if ($hit) { $SeenAs=$hit.Matches[0].Groups[1].Value }
 }
-if (-not $SeenAs) { $SeenAs=(& $sqlite $db "SELECT seen_cpfs FROM inspection_records WHERE seen_cpfs IS NOT NULL AND seen_cpfs<>'' GROUP BY seen_cpfs ORDER BY COUNT() DESC LIMIT 1;") }
-if (-not $SeenAs) { throw 'No login id found. Pass -SeenAs <your login>.' }
+if (-not $SeenAs) { throw 'No login id found. Pass -SeenAs.' }
 Write-Host "seen as: $SeenAs"
 Get-Process MSKPY-Windows -EA SilentlyContinue | Stop-Process -Force
 Start-Sleep 2
