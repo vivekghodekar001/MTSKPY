@@ -29,7 +29,7 @@ Get-Process MSKPY-Windows -EA SilentlyContinue | Stop-Process -Force
 Start-Sleep 2
 $bak=Join-Path $root ("backup-"+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory $bak -Force | Out-Null
-Copy-Item "$db" $bak -Force
+Copy-Item "$db*" $bak -Force
 if (-not $VendorCode) { $VendorCode=(& $sqlite $db "SELECT vendor_code FROM inspection_records WHERE json_extract(original_json,'$.vendor_name') LIKE '%$Vendor%' AND vendor_code<>'' LIMIT 1;") }
 if (-not $VendorCode) { throw "No vendor_code for '$Vendor'. Pass -VendorCode." }
 $cpf=(& $sqlite $db "SELECT cpf_no FROM record_cpfs WHERE cpf_no<>'' LIMIT 1;")
