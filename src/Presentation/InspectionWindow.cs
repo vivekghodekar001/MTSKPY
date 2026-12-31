@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -255,7 +255,9 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
             catch (Exception ex) { LogInstaller("installer persist on close failed: " + ex.Message); }
         };
 
-         Loaded += (s, e) => harvester?.Pause();rn Closed += (s, e) => harvester?.Resume();rn this.harvester = harvester;
+         Loaded += (s, e) => harvester?.Pause();
+        Closed += (s, e) => harvester?.Resume();
+        this.harvester = harvester;
         this.store = store; // W1
         this.onSubmitComplete = onSubmitComplete;
         this.onVerifyComplete = onVerifyComplete;
