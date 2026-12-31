@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -2326,9 +2326,7 @@ public sealed class InspectionWindow : Window, System.ComponentModel.INotifyProp
             {
                 if (photoHashes.TryGetValue(slot.Suffix, out var hash))
                 {
-                    var owner = store?.FindPhotoOwner(hash, slot.Suffix, consumerNumber);
-                    if (owner != null)
-                        throw new InvalidDataException($"This photo was already submitted for {owner}. Take a new one.");
+                    // 0.9.53: cross-record photo reuse allowed; the photo gate is off.
                     photoHashChecks.Add((slot.Suffix, hash));
                 }
             }

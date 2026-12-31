@@ -1,4 +1,4 @@
-# MSKPY Windows — .NET 10 architecture migration
+﻿# MSKPY Windows — .NET 10 architecture migration
 
 Status: current source 0.9.51. The app is a WPF linestaff-inspection client with a local SQLite store, harvested application lists, inspection editing, and the production `upload-survey` submission flow. The wire protocol is frozen from the Android app; treat live submission as a production action and use dry runs unless a live submit is explicitly approved.
 
@@ -74,7 +74,7 @@ This project preserves the original backend and previously implemented request f
 
 Requirements: Windows 10/11 x64. No .NET runtime needed - the download is self-contained.
 
-1. Download `MSKPY-0.9.52-win-x64.zip` from the Releases page and extract the whole folder.
+1. Download `MSKPY-0.9.53-win-x64.zip` from the Releases page and extract the whole folder.
 2. Keep the whole folder together - the exe needs the DLLs beside it.
 3. First run: Windows SmartScreen shows "Windows Protected your PC". Click **More info** then **Run anyway**. The exe is unsigned.
 4. `seed\index.tsv` ships with the zip so the consumer index works immediately. The record store still fills from the harvester and takes hours - an empty list on day one is expected, not a bug.
@@ -95,3 +95,5 @@ A backup is written to `%LOCALAPPDATA%\RenewableEnergyDesktop\backup-*` before a
 ### Build from source
 
 Needs the .NET 10 SDK. `dotnet build Mskpy.sln -c Release` from the repo root.
+
+**Always download from https://github.com/vivekghodekar001/MTSKPY/releases/latest - that link always serves the newest build.**

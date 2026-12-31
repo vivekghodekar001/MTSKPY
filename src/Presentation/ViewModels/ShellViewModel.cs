@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -1988,12 +1988,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             for (var i = 0; i < Math.Min(photoSuffixes.Length, photoPaths.Count); i++)
             {
                 var hash = ComputeSha256(photoPaths[i]);
-                var owner = store.FindPhotoOwner(hash, photoSuffixes[i], record.ConsumerNumber);
-                if (owner != null)
-                {
-                    Error = $"This photo was already submitted for {owner}. Take a new one.";
-                    return;
-                }
+                // 0.9.53: cross-record photo reuse allowed; the photo gate is off.
                 photoHashChecks.Add((photoSuffixes[i], hash));
             }
 
