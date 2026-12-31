@@ -12,7 +12,7 @@ $root=Join-Path $env:LOCALAPPDATA 'RenewableEnergyDesktop'
 $db=Join-Path $root 'inspection-store.db'
 $sqlite=(Get-Command sqlite3.exe).Source
 $rows=@()
-if ($Csv) { $rows=@(Import-Csv $Csv | ForEach-Object { @{ cn=$.consumer_number; n=$.name } }) }
+if ($Csv) { $rows=@(Import-Csv $Csv | ForEach-Object { param($row) @{ cn=$row.consumer_number; n=$row.name } }) }
 $flat=@()
 foreach ($e in $ConsumerNumber) { foreach ($p in ($e -split '[,\s]+')) { if ($p) { $flat+=$p } } }
 if ($flat.Count -eq 1) { $rows+=@{ cn=$flat[0]; n=$Name } }
