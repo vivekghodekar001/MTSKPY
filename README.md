@@ -65,3 +65,33 @@ The installer list is universal inside the app: an installer added in any inspec
 To carry existing data to another PC, close MSKPY-Windows on both PCs, back up the destination `inspection-store.db`, then copy the source `inspection-store.db` into the destination `%LOCALAPPDATA%\RenewableEnergyDesktop\` folder. Back up `%LOCALAPPDATA%\RenewableEnergyDesktop\inspection-store.db` before migrations or acceptance runs that write to the store.
 
 This project preserves the original backend and previously implemented request formats. It includes the SQLite inspection store and the production submission flow.
+
+---
+
+## Install on another PC
+
+**Unofficial reconstruction. Not affiliated with MSEDCL. Submitting live inspections is at your own risk.**
+
+Requirements: Windows 10/11 x64. No .NET runtime needed - the download is self-contained.
+
+1. Download `MSKPY-0.9.52-win-x64.zip` from the Releases page and extract the whole folder.
+2. Keep the whole folder together - the exe needs the DLLs beside it.
+3. First run: Windows SmartScreen shows "Windows Protected your PC". Click **More info** then **Run anyway**. The exe is unsigned.
+4. `seed\index.tsv` ships with the zip so the consumer index works immediately. The record store still fills from the harvester and takes hours - an empty list on day one is expected, not a bug.
+5. Each machine keeps its own database under `%LOCALAPPDATA%\RenewableEnergyDesktop\`. Nothing syncs between PCs except what the server holds.
+
+### If a record shows "Stale record"
+
+Click **Reload and keep my photos**. Your photos, both signatures, GPS and remarks survive; the form re-reads the current server version. Do not re-enter from scratch.
+
+### If a record will not open
+
+```
+powershell -File tools\Repair-Record.ps1 -ConsumerNumber MT4421700853840
+```
+
+A backup is written to `%LOCALAPPDATA%\RenewableEnergyDesktop\backup-*` before anything is touched.
+
+### Build from source
+
+Needs the .NET 10 SDK. `dotnet build Mskpy.sln -c Release` from the repo root.
