@@ -12,7 +12,7 @@ foreach ($l in Get-Content $idx) { $p=($l -split "`t"); if ($p.Count -ge 2 -and 
 "walk list before: $($walk.Count)"
 $added=0
 foreach ($c in $flat) {
-  $c=$c.Trim()
+  $c=($c.Trim()).PadLeft(8,'0')
   if ($c -notmatch '^\d{8}$') { Write-Warning "skip: $c"; continue }
   if ($walk.ContainsKey($c)) { continue }
   "$c`t$c" | Add-Content $idx

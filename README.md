@@ -1,4 +1,4 @@
-﻿# MSKPY Windows — .NET 10 architecture migration
+# MSKPY Windows — .NET 10 architecture migration
 
 Status: current source 0.9.51. The app is a WPF linestaff-inspection client with a local SQLite store, harvested application lists, inspection editing, and the production `upload-survey` submission flow. The wire protocol is frozen from the Android app; treat live submission as a production action and use dry runs unless a live submit is explicitly approved.
 
@@ -74,7 +74,7 @@ This project preserves the original backend and previously implemented request f
 
 Requirements: Windows 10/11 x64. No .NET runtime needed - the download is self-contained.
 
-1. Download `MSKPY-0.9.53-win-x64.zip` from the Releases page and extract the whole folder.
+1. Download `MSKPY-0.9.54-win-x64.zip` from the Releases page and extract the whole folder.
 2. Keep the whole folder together - the exe needs the DLLs beside it.
 3. First run: Windows SmartScreen shows "Windows Protected your PC". Click **More info** then **Run anyway**. The exe is unsigned.
 4. `seed\index.tsv` ships with the zip so the consumer index works immediately. The record store still fills from the harvester and takes hours - an empty list on day one is expected, not a bug.
@@ -97,3 +97,37 @@ A backup is written to `%LOCALAPPDATA%\RenewableEnergyDesktop\backup-*` before a
 Needs the .NET 10 SDK. `dotnet build Mskpy.sln -c Release` from the repo root.
 
 **Always download from https://github.com/vivekghodekar001/MTSKPY/releases/latest - that link always serves the newest build.**
+
+---
+
+## A customer that does not appear
+
+A record can only be cached if the CPF list of some officer carries it. A number assigned to an officer the harvester has never walked is invisible to the app.
+
+**1. Search the number first.** If it opens, it is already in the store and belongs to another officer - submit it. Do not insert it, or you create a duplicate.
+
+**2. If search misses, add it.** Close the app, then:
+
+```powershell
+powershell -File tools\Add-Record.ps1 -ConsumerNumber MT4422201188230 -Name "SANTOSH APPA SATPUTE" -Vendor "SRI SAVITR SOLAR PVT. LTD." -Village TAMBWA -Taluka KAIJ -District BEED -LoadHp 7.5
+```
+
+A backup is written to `%LOCALAPPDATA%\RenewableEnergyDesktop\backup-*` first. The vendor code is looked up from the vendor name; pass `-VendorCode` if it cannot be found. A whole village is one file and one command:
+
+```powershell
+powershell -File tools\Add-Record.ps1 -Csv customers.csv -Vendor "SRI SAVITR SOLAR PVT. LTD." -Village TAMBWA -Taluka KAIJ -District BEED -LoadHp 7.5
+```
+
+`customers.csv` is `consumer_number,name`, one per line, header on the first line.
+
+**3. Open the new record from the queue, not by search.** The tool sets `seen_cpfs` to your own login so the row lands in My pending. Without that it is search-only.
+
+**4. If a whole batch of an officer is missing**, add their CPF to the walk list instead of inserting one record at a time:
+
+```powershell
+powershell -File tools\Import-Cpfs.ps1 -Cpf 02143607,02088681
+```
+
+Then run Diagnostics -> Reload index so the pairs survive a rebuild.
+
+An accepted record (status 3) stays out of My pending by design. That is not a disappearance.
